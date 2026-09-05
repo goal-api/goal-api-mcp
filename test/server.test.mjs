@@ -38,6 +38,22 @@ function stubApi(overrides = {}) {
             }] })
         },
         standings: { get: async () => ({ data: [] }) },
+        h2h: { get: async () => ({ data: {
+            team1Name: "Arsenal FC", team2Name: "Manchester City",
+            directMatches: [
+                { match_date: "2026-04-19", league_name: "Premier League", match_status: "Finished",
+                  match_hometeam_name: "Arsenal FC", match_awayteam_name: "Manchester City",
+                  match_hometeam_score: "2", match_awayteam_score: "1",
+                  match_live: "1", team_home_badge: "https://apiv3.apifootball.com/x.png" },
+                { match_date: "2026-02-02", league_name: "Premier League", match_status: "Finished",
+                  match_hometeam_name: "Manchester City", match_awayteam_name: "Arsenal FC",
+                  match_hometeam_score: "3", match_awayteam_score: "1", match_live: "0" },
+                { match_date: "2025-09-22", league_name: "Premier League", match_status: "Finished",
+                  match_hometeam_name: "Arsenal FC", match_awayteam_name: "Manchester City",
+                  match_hometeam_score: "1", match_awayteam_score: "1", match_live: "0" }
+            ]
+        } }) },
+        players: { search: async () => ({ data: [{ id: "p1", name: "Bukayo Saka", teamName: "Arsenal FC", position: "Forward" }] }) },
         fixtures: { live: async () => ({ data: [] }) },
         status: { coverage: async () => ({ data: { leagues: 1019, teams: 16114 } }) },
         ...overrides
@@ -59,8 +75,9 @@ test("advertises the tool surface with schemas", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
-        "find_competition", "find_team", "get_coverage",
-        "get_fixtures", "get_live_matches", "get_match", "get_standings"
+        "find_competition", "find_player", "find_team", "get_coverage", "get_fixtures",
+        "get_head_to_head", "get_live_matches", "get_match", "get_odds",
+        "get_predictions", "get_quota", "get_squad", "get_standings", "get_top_scorers"
     ]);
     // Every tool must describe itself; a bare name gives the model nothing to choose on.
     for (const t of tools) assert.ok(t.description?.length > 40, `${t.name} needs a real description`);
@@ -157,4 +174,87 @@ test("no matches in play returns a sentence, not an empty array", async () => {
     const res = await client.callTool({ name: "get_live_matches", arguments: {} });
     assert.match(textOf(res), /No matches are in play/);
     await client.close();
+});
+
+test("get_head_to_head summarises the record rather than dumping rows", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({
+        name: "get_head_to_head",
+        arguments: { team_a: "Arsenal", team_b: "Arsenal", country: "England" }
+    });
+    const body = JSON.parse(textOf(res));
+    // Arsenal won at home 2-1, lost away 1-3, drew 1-1 -> 1 win each and one draw.
+    assert.equal(body.played, 3);
+    assert.equal(body["Arsenal FC wins"], 1);
+    assert.equal(body["Manchester City wins"], 1);
+    assert.equal(body.draws, 1);
+});
+
+test("h2h matches are projected out of the provider's raw snake_case", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({
+        name: "get_head_to_head",
+        arguments: { team_a: "Arsenal", team_b: "Arsenal", country: "England" }
+    });
+    const m = JSON.parse(textOf(res)).matches[0];
+    assert.equal(m.home, "Arsenal FC");
+    assert.equal(m.score, "2-1");
+    // The provider's own keys, badge urls and match_live must not reach the model.
+    for (const junk of ["match_hometeam_name", "team_home_badge", "match_live", "match_id"]) {
+        assert.ok(!(junk in m), `${junk} leaked from the provider payload`);
+    }
+});
+
+test("get_quota reports the allowance the SDK captured from headers", async () => {
+    const api = stubApi();
+    api.rateLimit = { limit: 1000, remaining: 940, reset: 1788600000, type: "DAILY" };
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_quota", arguments: {} });
+    const body = JSON.parse(textOf(res));
+    assert.equal(body.limit, 1000);
+    assert.equal(body.remaining, 940);
+    assert.equal(body.used, 60);
+    assert.equal(body.period, "DAILY");
+    assert.match(body.resets_at, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("find_player returns a list, never a silent first pick", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "find_player", arguments: { name: "Saka" } });
+    const body = JSON.parse(textOf(res));
+    assert.ok(Array.isArray(body.players), "players must be a list");
+    assert.equal(body.players[0].name, "Bukayo Saka");
+});
+
+test("empty predictions read as an answer, not a failure", async () => {
+    // Coverage is genuinely uneven upstream -- the provider has predictions for MLS and
+    // none for the Premier League. An error here would have the assistant report an
+    // outage that is not happening.
+    const api = stubApi({ fixtures: { live: async () => ({ data: [] }), predictions: async () => ({ data: [] }) } });
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_predictions", arguments: { match_id: "f1" } });
+    assert.match(textOf(res), /No predictions are published/);
+    assert.notEqual(res.isError, true);
+});
+
+test("get_quota primes from an AUTHENTICATED endpoint, never /public/*", async () => {
+    // The bug this catches shipped once already, and the earlier test missed it because
+    // the stub set api.rateLimit directly -- testing the formatting while skipping the
+    // acquisition entirely. /public/* answers with draft-standard RateLimit-* headers
+    // that the SDK deliberately does not capture, so priming there leaves the snapshot
+    // empty and the tool reports "no quota" for a key that has one.
+    const touched = [];
+    const api = stubApi({
+        status: { coverage: async () => { touched.push("public"); return { data: {} }; } }
+    });
+    const inner = api.leagues.list;
+    api.leagues.list = async (p) => { touched.push("authenticated"); return inner(p ?? { search: "" }); };
+    // No snapshot yet, exactly as a fresh client starts.
+    api.rateLimit = { limit: null, remaining: null, reset: null, type: null };
+
+    const client = await connect(api);
+    await client.callTool({ name: "get_quota", arguments: {} });
+
+    assert.ok(touched.includes("authenticated"), "must prime from an authenticated endpoint");
+    assert.ok(!touched.includes("public"), "must NOT prime from /public/*");
 });

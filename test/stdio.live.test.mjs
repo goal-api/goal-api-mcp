@@ -87,3 +87,63 @@ maybe("get_coverage reports what the API really carries", async () => {
     const body = JSON.parse(textOf(res));
     assert.ok(Number(body.leagues) > 100, `expected real coverage, got ${JSON.stringify(body).slice(0,120)}`);
 });
+
+maybe("get_head_to_head returns a real record between two real clubs", async () => {
+    const res = await client.callTool({
+        name: "get_head_to_head",
+        arguments: { team_a: "Arsenal", team_b: "Manchester City", country: "England" }
+    });
+    const body = JSON.parse(textOf(res));
+    assert.ok(body.played > 0, `expected meetings, got ${textOf(res).slice(0, 200)}`);
+    assert.equal(body.teams.length, 2);
+    for (const m of body.matches) {
+        assert.ok(!("match_live" in m), "provider match_live leaked");
+        assert.ok(!("team_home_badge" in m), "provider badge url leaked");
+    }
+});
+
+maybe("get_quota reports this key's real allowance", async () => {
+    const res = await client.callTool({ name: "get_quota", arguments: {} });
+    const body = JSON.parse(textOf(res));
+    // Asserts a real number, not merely "some answer" -- the first version of this tool
+    // returned "this plan does not report a request quota" against a key with a
+    // 10,000/day allowance, and a laxer assertion would have called that a pass.
+    assert.ok(Number.isFinite(body.limit), `expected a numeric limit, got ${textOf(res)}`);
+    assert.ok(body.limit > 0, `limit should be positive, got ${body.limit}`);
+    assert.ok(body.remaining <= body.limit, "remaining cannot exceed the limit");
+    assert.ok(["DAILY", "MONTHLY", "HOURLY", "WEEKLY"].includes(body.period), `unexpected period ${body.period}`);
+});
+
+maybe("get_top_scorers returns real scorers for a real competition", async () => {
+    const res = await client.callTool({
+        name: "get_top_scorers",
+        arguments: { competition: "Premier League", country: "England", limit: 5 }
+    });
+    const body = JSON.parse(textOf(res));
+    assert.ok(Array.isArray(body.scorers), "expected a scorers array");
+});
+
+maybe("find_player finds a real player", async () => {
+    const res = await client.callTool({ name: "find_player", arguments: { name: "Saka", limit: 3 } });
+    const body = JSON.parse(textOf(res));
+    assert.ok(body.players.length > 0, `expected players, got ${textOf(res).slice(0, 160)}`);
+    assert.ok(body.players[0].name, "every player needs a name");
+});
+
+maybe("a paid feature on a non-paid plan reads as an upgrade path", async () => {
+    // Whichever way this key is provisioned, the answer must be a sentence a person can
+    // act on -- never a bare status code, and never a crash.
+    const fixtures = await client.callTool({
+        name: "get_fixtures",
+        arguments: { competition: "Premier League", country: "England", limit: 1 }
+    });
+    const matchId = JSON.parse(textOf(fixtures)).matches?.[0]?.id;
+    if (!matchId) return;
+
+    const res = await client.callTool({ name: "get_odds", arguments: { match_id: matchId } });
+    const text = textOf(res);
+    const acceptable = /not included on this API key's plan/.test(text)
+        || /No odds are published/.test(text)
+        || /"odds"/.test(text);
+    assert.ok(acceptable, `unexpected odds response: ${text.slice(0, 240)}`);
+});

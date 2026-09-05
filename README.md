@@ -34,10 +34,17 @@ Any MCP client works — the server speaks stdio and needs no other configuratio
 |---|---|
 | `find_competition` | "Do you cover the Eredivisie?" — name → id, country, season |
 | `find_team` | "Which Arsenal?" — name → id, country, venue |
+| `find_player` | Search players by name → id, club, position |
 | `get_fixtures` | Upcoming matches and past results, by team or competition |
 | `get_live_matches` | What is being played right now |
 | `get_match` | One match in full: score, goals, cards, lineups, statistics |
 | `get_standings` | A league table |
+| `get_head_to_head` | "Who wins more?" — meetings, record, recent scores |
+| `get_top_scorers` | Leading goalscorers in a competition |
+| `get_squad` | A team's players, optionally by position |
+| `get_odds` | Bookmaker odds for a match *(paid feature)* |
+| `get_predictions` | Model predictions for a match *(paid feature)* |
+| `get_quota` | How much of your allowance is left, and when it resets |
 | `get_coverage` | What the API carries, before you claim something is missing |
 
 Every tool is read-only. The GOAL API's data endpoints are `GET`-only, so there is
@@ -79,6 +86,13 @@ retrying either just spends quota to reach the same response.
 
 If your key's plan doesn't include a dataset (odds and predictions are paid features),
 the server says so in words, with a link, rather than surfacing a raw `403`.
+
+`get_quota` reports the allowance directly:
+
+```json
+{ "limit": 10000, "remaining": 9836, "used": 164,
+  "period": "DAILY", "resets_at": "2026-09-06T00:00:00.000Z" }
+```
 
 ## Development
 

@@ -118,3 +118,71 @@ export function event(e) {
         ...(e.detail ? { detail: e.detail } : {})
     };
 }
+
+/**
+ * A head-to-head match, which is NOT the same shape as a fixture.
+ *
+ * `/h2h` returns the upstream provider's own JSON rather than our normalised rows:
+ * snake_case keys (`match_hometeam_score`), scores as strings, and badge URLs pointing
+ * at `apiv3.apifootball.com` rather than our media host. Running `fixture()` over it
+ * yields an object of undefineds -- silently, since every field simply misses.
+ *
+ * `match_live` is present here too, and is ignored here too, for the same reason: the
+ * provider sets it on finished matches.
+ */
+export function h2hMatch(m) {
+    if (!m) return null;
+    const h = m.match_hometeam_score;
+    const a = m.match_awayteam_score;
+    const played = h !== "" && h !== null && h !== undefined && a !== "" && a !== null && a !== undefined;
+    return {
+        date: m.match_date,
+        competition: m.league_name || null,
+        home: m.match_hometeam_name,
+        away: m.match_awayteam_name,
+        score: played ? `${h}-${a}` : null,
+        status: m.match_status || null
+    };
+}
+
+/**
+ * Summarise a head-to-head record into the answer people actually want.
+ *
+ * "They have met 10 times, Arsenal have won 4" is the question; ten raw rows are the
+ * evidence for it. Both are returned, the summary first.
+ */
+export function h2hSummary(data) {
+    const matches = (data?.directMatches ?? []).map(h2hMatch).filter(Boolean);
+    const t1 = data?.team1Name;
+    const t2 = data?.team2Name;
+    let t1Wins = 0, t2Wins = 0, draws = 0;
+    for (const m of matches) {
+        if (!m.score) continue;
+        const [h, a] = m.score.split("-").map(Number);
+        if (!Number.isFinite(h) || !Number.isFinite(a)) continue;
+        const homeIsT1 = m.home === t1;
+        if (h === a) draws += 1;
+        else if ((h > a) === homeIsT1) t1Wins += 1;
+        else t2Wins += 1;
+    }
+    return {
+        teams: [t1, t2],
+        played: matches.filter((m) => m.score).length,
+        [`${t1} wins`]: t1Wins,
+        [`${t2} wins`]: t2Wins,
+        draws,
+        matches
+    };
+}
+
+export function player(p) {
+    if (!p) return null;
+    return {
+        id: p.id,
+        name: p.name ?? p.playerName,
+        team: p.teamName ?? p.team?.name ?? null,
+        ...(p.position ? { position: p.position } : {}),
+        ...(p.age ? { age: p.age } : {}),
+        ...(p.number ? { number: p.number } : {})
+    };
+}

@@ -259,7 +259,175 @@ export function registerTools(server, api) {
         } catch (error) { return explain(error); }
     });
 
+    // ---- Head to head -----------------------------------------------------------
+
+    server.registerTool("get_head_to_head", {
+        title: "Compare two teams' record",
+        description:
+            "The head-to-head record between two teams: how many times they have met, who "
+            + "has won more, and the recent meetings with scores. Both teams are given by name.",
+        inputSchema: {
+            team_a: z.string().describe("First team name"),
+            team_b: z.string().describe("Second team name"),
+            country: z.string().optional().describe("Country, if both teams are from the same one")
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ team_a, team_b, country }) => {
+        try {
+            // Resolved in parallel: two independent lookups, and the model is waiting on
+            // both before anything can happen.
+            const [a, b] = await Promise.all([
+                resolver.team(team_a, { country }),
+                resolver.team(team_b, { country })
+            ]);
+            for (const [name, r] of [[team_a, a], [team_b, b]]) {
+                if (r.reason === "no_match") return notFound("team", name);
+                if (!r.match) return ambiguity("team", name, r.candidates);
+            }
+            const res = await call(() => api.h2h.get(a.match.id, b.match.id));
+            return ok(fmt.h2hSummary(res.data ?? res));
+        } catch (error) { return explain(error); }
+    });
+
+    // ---- Scorers and players ----------------------------------------------------
+
+    server.registerTool("get_top_scorers", {
+        title: "Get a competition's top scorers",
+        description: "The leading goalscorers in a competition, by name.",
+        inputSchema: {
+            competition: z.string().describe('Competition name, e.g. "Premier League"'),
+            country: z.string().optional().describe("Country to disambiguate"),
+            limit: z.number().int().min(1).max(100).optional().describe("How many, default 20")
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ competition, country, limit = 20 }) => {
+        try {
+            const r = await resolver.league(competition, { country });
+            if (r.reason === "no_match") return notFound("competition", competition);
+            if (!r.match) return ambiguity("competition", competition, r.candidates);
+            const res = await call(() => api.leagues.topScorers(r.match.id, { limit }));
+            return ok({ competition: r.match.name, scorers: res.data ?? [] });
+        } catch (error) { return explain(error); }
+    });
+
+    server.registerTool("find_player", {
+        title: "Find a player",
+        description:
+            "Search for a player by name and return their id, club and position. Player names "
+            + "repeat, so the results are a list — pick from it rather than assuming the first.",
+        inputSchema: {
+            name: z.string().describe("Player name"),
+            limit: z.number().int().min(1).max(50).optional().describe("How many, default 10")
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ name, limit = 10 }) => {
+        try {
+            const res = await call(() => api.players.search(name, { limit }));
+            const players = (res.data ?? []).map(fmt.player);
+            if (players.length === 0) return notFound("player", name);
+            return ok({ query: name, players });
+        } catch (error) { return explain(error); }
+    });
+
+    server.registerTool("get_squad", {
+        title: "Get a team's squad",
+        description: "The players registered to a team, optionally filtered by position.",
+        inputSchema: {
+            team: z.string().describe("Team name"),
+            country: z.string().optional().describe("Country to disambiguate"),
+            position: z.enum(["Goalkeepers", "Defenders", "Midfielders", "Forwards"]).optional()
+                .describe("Filter to one position group"),
+            limit: z.number().int().min(1).max(100).optional().describe("How many, default 50")
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ team, country, position, limit = 50 }) => {
+        try {
+            const r = await resolver.team(team, { country });
+            if (r.reason === "no_match") return notFound("team", team);
+            if (!r.match) return ambiguity("team", team, r.candidates);
+            const res = await call(() => api.teams.players(r.match.id, { limit, ...(position ? { type: position } : {}) }));
+            return ok({ team: r.match.name, squad: (res.data ?? []).map(fmt.player) });
+        } catch (error) { return explain(error); }
+    });
+
+    // ---- Betting data (paid plans) ----------------------------------------------
+
+    server.registerTool("get_odds", {
+        title: "Get match odds",
+        description:
+            "Bookmaker odds for a match, by match id from get_fixtures. This is a paid feature "
+            + "of the GOAL API — on a plan without it, the tool says so and links to pricing.",
+        inputSchema: { match_id: z.string().describe("Match id, from get_fixtures") },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ match_id }) => {
+        try {
+            const res = await call(() => api.fixtures.odds(match_id));
+            const rows = res.data ?? [];
+            if (rows.length === 0) return say("No odds are published for that match.");
+            return ok({ match_id, odds: rows });
+        } catch (error) { return explain(error); }
+    });
+
+    server.registerTool("get_predictions", {
+        title: "Get match predictions",
+        description:
+            "Model predictions for a match, by match id from get_fixtures. A paid feature of "
+            + "the GOAL API. Coverage is uneven by design — the upstream provider has "
+            + "predictions for some competitions and none for others, so an empty result is a "
+            + "real answer rather than a failure.",
+        inputSchema: { match_id: z.string().describe("Match id, from get_fixtures") },
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async ({ match_id }) => {
+        try {
+            const res = await call(() => api.fixtures.predictions(match_id));
+            const rows = res.data ?? [];
+            if (!rows || (Array.isArray(rows) && rows.length === 0)) {
+                return say("No predictions are published for that match. Coverage varies by competition.");
+            }
+            return ok({ match_id, predictions: rows });
+        } catch (error) { return explain(error); }
+    });
+
     // ---- Meta -------------------------------------------------------------------
+
+    server.registerTool("get_quota", {
+        title: "Check remaining API quota",
+        description:
+            "How much of this API key's allowance is left, and when it resets. Worth checking "
+            + "before a long run of lookups, since every tool call here spends one request.",
+        inputSchema: {},
+        annotations: { readOnlyHint: true, openWorldHint: true }
+    }, async () => {
+        try {
+            // The quota lives in response headers, not in an endpoint, so the SDK's
+            // snapshot is empty until something has been called. A cheap call primes it,
+            // and costs exactly the one request it then reports on.
+            //
+            // IT MUST BE AN AUTHENTICATED ENDPOINT. `/public/*` answers with the draft
+            // standard `RateLimit-*` headers rather than `X-RateLimit-*`, and the SDK
+            // deliberately declines to capture from those -- its own comment says so.
+            // Priming with status.coverage() therefore learned nothing and this tool
+            // reported "this plan does not report a request quota" against a key that
+            // plainly does (10,000/day, DAILY). `leagues.list` is the cheapest
+            // authenticated read available.
+            if (api.rateLimit?.limit === null || api.rateLimit?.limit === undefined) {
+                await call(() => api.leagues.list({ limit: 1 }));
+            }
+            const { limit, remaining, reset, type } = api.rateLimit ?? {};
+            if (limit === null || limit === undefined) {
+                return say("This plan does not report a request quota.");
+            }
+            return ok({
+                limit,
+                remaining,
+                used: Number.isFinite(limit) && Number.isFinite(remaining) ? limit - remaining : null,
+                period: type,
+                resets_at: reset ? new Date(reset * 1000).toISOString() : null
+            });
+        } catch (error) { return explain(error); }
+    });
+
+
 
     server.registerTool("get_coverage", {
         title: "Check what data exists",
