@@ -332,8 +332,15 @@ export function registerTools(server, api, { tenant } = {}) {
             const r = await resolver.league(competition, { country });
             if (r.reason === "no_match") return notFound("competition", competition, r);
             if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
-            const res = await call(() => api.leagues.topScorers(r.match.id, { limit }));
-            const scorers = fmt.sortByRank((res.data ?? []).map(fmt.topScorer));
+            // OVER-FETCH, THEN SORT, THEN SLICE. The API does not return this list in
+            // rank order, so asking it for three rows yields an arbitrary three: a live
+            // request for La Liga's top three came back as places 4, 5 and 5. Sorting
+            // after the fact cannot recover ranks 1-3 that were never fetched, and a
+            // "top scorers" list headed by fourth place is worse than none because it
+            // reads as authoritative.
+            const page = Math.min(100, Math.max(limit * 5, 50));
+            const res = await call(() => api.leagues.topScorers(r.match.id, { limit: page }));
+            const scorers = fmt.sortByRank((res.data ?? []).map(fmt.topScorer)).slice(0, limit);
             if (scorers.length === 0) {
                 return say(`No scorer list is published for ${r.match.name}.`);
             }

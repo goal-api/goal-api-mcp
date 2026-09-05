@@ -292,3 +292,27 @@ test("top scorers are projected, numeric and ranked", async () => {
         assert.ok(!(junk in body.scorers[0]), `${junk} leaked to the model`);
     }
 });
+
+test("top scorers over-fetch so the list actually starts at rank 1", async () => {
+    // The live failure: asking for three rows returned places 4, 5 and 5, because the
+    // API does not order by rank. Sorting three arbitrary rows cannot recover the top
+    // three -- the fetch has to be wider than the answer.
+    let askedFor = null;
+    const rows = [];
+    for (let i = 1; i <= 40; i += 1) {
+        rows.push({ playerPlace: String(41 - i), playerName: `P${41 - i}`, teamName: "T", goals: String(41 - i), assists: "0" });
+    }
+    const api = stubApi({
+        leagues: {
+            list: async () => ({ data: [{ id: "l3", name: "La Liga", countryName: "Spain", country: { name: "Spain" } }] }),
+            topScorers: async (_id, params) => { askedFor = params.limit; return { data: rows }; }
+        }
+    });
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_top_scorers", arguments: { competition: "La Liga", limit: 3 } });
+    const body = JSON.parse(textOf(res));
+
+    assert.ok(askedFor >= 50, `should over-fetch, asked for ${askedFor}`);
+    assert.equal(body.scorers.length, 3, "but return only what was asked for");
+    assert.deepEqual(body.scorers.map((s) => s.rank), [1, 2, 3], "and it must start at rank 1");
+});
