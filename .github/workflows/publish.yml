@@ -26,6 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Required for `cache-to: type=gha`. The default builder uses the plain docker
+      # driver, which cannot export a cache -- buildx fails with "Cache export is not
+      # supported for the docker driver" and no image is pushed at all.
+      - uses: docker/setup-buildx-action@v3
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
