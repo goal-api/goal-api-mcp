@@ -186,7 +186,24 @@ export class Resolver {
         this.tenant = tenant;
     }
 
-    async _search(kind, query, extra = {}) {
+    /**
+     * How complete the candidate list is.
+     *
+     * The API's `search` is a plain SUBSTRING match returning results in alphabetical
+     * order, so two things follow that the caller has to know about:
+     *
+     *   - "Man United" matches NOTHING, because it is not a substring of "Manchester
+     *     United". Colloquial names are how people actually talk.
+     *   - "United" matches 415 teams and we can see 50 of them, alphabetically. The club
+     *     somebody meant is very often past the cut -- Manchester United is not in the
+     *     first 100 of either "United" or "Man".
+     *
+     * Neither is fixable from this side, and pretending otherwise produces the worst
+     * possible answer: "No team matches Man United", which a model relays as "they do not
+     * have Manchester United". Recording the truncation lets the tool say what is
+     * actually true instead.
+     */
+    async _searchWithMeta(kind, query, extra = {}) {
         const key = `${this.tenant}:${kind}:${normalise(query)}:${JSON.stringify(extra)}`;
         const cached = this.cache.get(key);
         if (cached) return cached;
@@ -197,15 +214,38 @@ export class Resolver {
             this.api[kind].list({ search: query, limit: 50, ...extra })
         );
         const rows = res?.data ?? [];
-        this.cache.set(key, rows);
-        return rows;
+        const total = Number(res?.pagination?.total ?? rows.length);
+        const meta = { rows, total, truncated: total > rows.length };
+        this.cache.set(key, meta);
+        return meta;
     }
 
-    async league(query, { country } = {}) {
-        return pick(await this._search("leagues", query, {}), query, { country });
+    async _resolve(kind, query, { country } = {}) {
+        let meta = await this._searchWithMeta(kind, query, {});
+
+        // Nothing matched the phrase. Try its most distinctive word before giving up --
+        // "Nottingham Forest" is reachable from "Nott", and a single-word retry rescues
+        // the whole class of queries where somebody typed a name the feed spells
+        // differently. It cannot rescue "Man United", and the result carries that.
+        if (meta.rows.length === 0) {
+            const tokens = normalise(query).split(" ").filter((t) => t.length >= 3);
+            const longest = tokens.sort((a, b) => b.length - a.length)[0];
+            if (longest && longest !== normalise(query)) {
+                meta = await this._searchWithMeta(kind, longest, {});
+            }
+        }
+
+        const result = pick(meta.rows, query, { country });
+        // Carried so the tool can distinguish "there is no such club" from "there are 415
+        // and I can only see 50 of them" -- opposite answers for the user.
+        return { ...result, total: meta.total, truncated: meta.truncated };
     }
 
-    async team(query, { country } = {}) {
-        return pick(await this._search("teams", query, {}), query, { country });
+    async league(query, opts = {}) {
+        return this._resolve("leagues", query, opts);
+    }
+
+    async team(query, opts = {}) {
+        return this._resolve("teams", query, opts);
     }
 }

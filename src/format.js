@@ -186,3 +186,39 @@ export function player(p) {
         ...(p.number ? { number: p.number } : {})
     };
 }
+
+/**
+ * A top-scorer row.
+ *
+ * Fourteen fields arrive, of which four matter. The rest are internal keys
+ * (`playerKey`, `teamKey`, `leagueId`) and row timestamps -- pure token cost, and
+ * `playerKey` is a provider identifier that means nothing through our API.
+ *
+ * `goals` and `assists` are STRINGS, as in the standings rows: a model sorting or summing
+ * them as text gets 9 above 10. Coerced here.
+ *
+ * The rows are NOT returned in rank order -- the first row of La Liga's list is place 4 --
+ * so the caller sorts. A "top scorers" list that does not start at the top is worse than
+ * no list, because it reads as authoritative.
+ */
+export function topScorer(r) {
+    if (!r) return null;
+    const n = (v) => (v === null || v === undefined || v === "" ? null : (Number.isFinite(Number(v)) ? Number(v) : v));
+    return {
+        rank: n(r.playerPlace),
+        player: r.playerName,
+        team: r.teamName,
+        goals: n(r.goals),
+        assists: n(r.assists),
+        ...(n(r.penaltyGoals) ? { penalties: n(r.penaltyGoals) } : {})
+    };
+}
+
+export function sortByRank(rows) {
+    return [...rows].sort((a, b) => {
+        const ar = a?.rank, br = b?.rank;
+        if (typeof ar === "number" && typeof br === "number") return ar - br;
+        // Fall back to goals when a rank is missing, so the list still leads with the top.
+        return (b?.goals ?? 0) - (a?.goals ?? 0);
+    });
+}

@@ -164,7 +164,11 @@ test("a bad key names the env var the user has to fix", async () => {
 test("an unknown name is a plain answer, not an error", async () => {
     const client = await connect(stubApi());
     const res = await client.callTool({ name: "find_competition", arguments: { name: "Quidditch League" } });
-    assert.match(textOf(res), /No competition matches/);
+    // The wording changed deliberately: "no such competition" was a claim the server
+    // could not support, since search is a literal substring match over alphabetically
+    // ordered results. It now says the name did not match AS WRITTEN.
+    assert.match(textOf(res), /Nothing matches/);
+    assert.match(textOf(res), /full official name/);
     assert.notEqual(res.isError, true);
     await client.close();
 });
@@ -257,4 +261,34 @@ test("get_quota primes from an AUTHENTICATED endpoint, never /public/*", async (
 
     assert.ok(touched.includes("authenticated"), "must prime from an authenticated endpoint");
     assert.ok(!touched.includes("public"), "must NOT prime from /public/*");
+});
+
+test("top scorers are projected, numeric and ranked", async () => {
+    // The raw payload is 14 fields with goals/assists as STRINGS and rows that are not
+    // in rank order -- the live La Liga list starts at place 4. A "top scorers" list
+    // that does not start at the top is worse than none, because it reads as authoritative.
+    const api = stubApi({
+        leagues: {
+            list: async () => ({ data: [{ id: "l3", name: "La Liga", countryName: "Spain", country: { name: "Spain" } }] }),
+            topScorers: async () => ({ data: [
+                { id: "x1", leagueId: "l3", playerPlace: "4", playerName: "R. Lewandowski", playerKey: "482155080",
+                  teamName: "Barcelona", teamKey: "97", goals: "9", assists: "0", penaltyGoals: "0", createdAt: "2026-09-05" },
+                { id: "x2", leagueId: "l3", playerPlace: "1", playerName: "K. Mbappe", playerKey: "9",
+                  teamName: "Real Madrid", teamKey: "12", goals: "12", assists: "3", penaltyGoals: "2", createdAt: "2026-09-05" }
+            ] })
+        }
+    });
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_top_scorers", arguments: { competition: "La Liga" } });
+    const body = JSON.parse(textOf(res));
+
+    assert.equal(body.scorers[0].player, "K. Mbappe", "the list must start at rank 1");
+    assert.equal(body.scorers[0].goals, 12);
+    assert.equal(typeof body.scorers[0].goals, "number", "goals must be numeric, not a string");
+    assert.equal(body.scorers[0].penalties, 2);
+    // A zero penalty count is omitted rather than printed.
+    assert.ok(!("penalties" in body.scorers[1]));
+    for (const junk of ["playerKey", "teamKey", "leagueId", "createdAt", "id"]) {
+        assert.ok(!(junk in body.scorers[0]), `${junk} leaked to the model`);
+    }
 });

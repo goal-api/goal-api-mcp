@@ -58,22 +58,49 @@ function explain(error) {
  * When four clubs are called "Arsenal FC", the useful move is to hand the model the list
  * and let it either ask the user or choose from context it has and this server does not.
  */
-function ambiguity(kind, query, candidates) {
+function ambiguity(kind, query, candidates, total = 0) {
     const options = candidates.slice(0, 8).map((c) => {
         const item = c.item ?? c;
         return `  - ${item.name} (${countryOf(item) ?? "unknown country"})`;
     });
+    const unseen = total > candidates.length
+        ? ` (${total} match in total; these are the first ${candidates.length} alphabetically, `
+          + `so the one you want may not be listed)`
+        : "";
     return say(
-        `"${query}" matches ${candidates.length} ${kind}s and it is not clear which is meant:\n`
+        `"${query}" matches ${candidates.length} ${kind}s${unseen} and it is not clear which is meant:\n`
         + `${options.join("\n")}\n\n`
         + `Ask the user which one, or call this tool again with the "country" argument set.`
     );
 }
 
-function notFound(kind, query) {
+/**
+ * Say what is actually true, which is rarely "there is no such thing".
+ *
+ * The GOAL API's search is a plain substring match over alphabetically ordered results.
+ * So a query can come back empty for two completely different reasons, and telling them
+ * apart is the difference between a useful answer and a wrong one:
+ *
+ *   - the thing genuinely is not carried; or
+ *   - the phrasing does not literally occur in the stored name -- "Man United" is not a
+ *     substring of "Manchester United" -- or hundreds matched and we saw the first fifty.
+ *
+ * The old message asserted the first in every case, so a model asked about Man United
+ * would report that this API does not have Manchester United. It does.
+ */
+function notFound(kind, query, { total = 0, truncated = false } = {}) {
+    if (truncated || total > 0) {
+        return say(
+            `"${query}" is too broad — ${total} ${kind}s match and only the first few are `
+            + `visible, so the one you want may not be among them. Try the full name as it `
+            + `would be written officially (e.g. "Manchester United" rather than "Man United"), `
+            + `or add the "country" argument.`
+        );
+    }
     return say(
-        `No ${kind} matches "${query}". Check the spelling, or use get_coverage to see `
-        + `which competitions this API carries.`
+        `Nothing matches "${query}" as written. Names are matched literally, so a `
+        + `colloquial or shortened form may not hit — try the full official name, or add `
+        + `the "country" argument. Use get_coverage to see the scale of what is carried.`
     );
 }
 
@@ -98,8 +125,8 @@ export function registerTools(server, api, { tenant } = {}) {
     }, async ({ name, country }) => {
         try {
             const r = await resolver.league(name, { country });
-            if (r.reason === "no_match") return notFound("competition", name);
-            if (!r.match) return ambiguity("competition", name, r.candidates);
+            if (r.reason === "no_match") return notFound("competition", name, r);
+            if (!r.match) return ambiguity("competition", name, r.candidates, r.total);
             return ok(fmt.league(r.match));
         } catch (error) { return explain(error); }
     });
@@ -119,8 +146,8 @@ export function registerTools(server, api, { tenant } = {}) {
     }, async ({ name, country }) => {
         try {
             const r = await resolver.team(name, { country });
-            if (r.reason === "no_match") return notFound("team", name);
-            if (!r.match) return ambiguity("team", name, r.candidates);
+            if (r.reason === "no_match") return notFound("team", name, r);
+            if (!r.match) return ambiguity("team", name, r.candidates, r.total);
             return ok(fmt.team(r.match));
         } catch (error) { return explain(error); }
     });
@@ -150,16 +177,16 @@ export function registerTools(server, api, { tenant } = {}) {
 
             if (team) {
                 const r = await resolver.team(team, { country });
-                if (r.reason === "no_match") return notFound("team", team);
-                if (!r.match) return ambiguity("team", team, r.candidates);
+                if (r.reason === "no_match") return notFound("team", team, r);
+                if (!r.match) return ambiguity("team", team, r.candidates, r.total);
                 const res = await call(() => api.teams.fixtures(r.match.id, params));
                 return ok({ team: r.match.name, matches: (res.data ?? []).map(fmt.fixture) });
             }
 
             if (competition) {
                 const r = await resolver.league(competition, { country });
-                if (r.reason === "no_match") return notFound("competition", competition);
-                if (!r.match) return ambiguity("competition", competition, r.candidates);
+                if (r.reason === "no_match") return notFound("competition", competition, r);
+                if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
                 const res = await call(() => api.leagues.fixtures(r.match.id, params));
                 return ok({ competition: r.match.name, matches: (res.data ?? []).map(fmt.fixture) });
             }
@@ -184,8 +211,8 @@ export function registerTools(server, api, { tenant } = {}) {
             let leagueId;
             if (competition) {
                 const r = await resolver.league(competition, { country });
-                if (r.reason === "no_match") return notFound("competition", competition);
-                if (!r.match) return ambiguity("competition", competition, r.candidates);
+                if (r.reason === "no_match") return notFound("competition", competition, r);
+                if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
                 leagueId = r.match.id;
             }
             const res = await call(() => api.fixtures.live(leagueId ? { leagueId } : {}));
@@ -248,8 +275,8 @@ export function registerTools(server, api, { tenant } = {}) {
     }, async ({ competition, country }) => {
         try {
             const r = await resolver.league(competition, { country });
-            if (r.reason === "no_match") return notFound("competition", competition);
-            if (!r.match) return ambiguity("competition", competition, r.candidates);
+            if (r.reason === "no_match") return notFound("competition", competition, r);
+            if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
             const res = await call(() => api.standings.get(r.match.id, {}));
             const rows = (res.data ?? []).map(fmt.standingRow);
             if (rows.length === 0) {
@@ -281,8 +308,8 @@ export function registerTools(server, api, { tenant } = {}) {
                 resolver.team(team_b, { country })
             ]);
             for (const [name, r] of [[team_a, a], [team_b, b]]) {
-                if (r.reason === "no_match") return notFound("team", name);
-                if (!r.match) return ambiguity("team", name, r.candidates);
+                if (r.reason === "no_match") return notFound("team", name, r);
+                if (!r.match) return ambiguity("team", name, r.candidates, r.total);
             }
             const res = await call(() => api.h2h.get(a.match.id, b.match.id));
             return ok(fmt.h2hSummary(res.data ?? res));
@@ -303,10 +330,14 @@ export function registerTools(server, api, { tenant } = {}) {
     }, async ({ competition, country, limit = 20 }) => {
         try {
             const r = await resolver.league(competition, { country });
-            if (r.reason === "no_match") return notFound("competition", competition);
-            if (!r.match) return ambiguity("competition", competition, r.candidates);
+            if (r.reason === "no_match") return notFound("competition", competition, r);
+            if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
             const res = await call(() => api.leagues.topScorers(r.match.id, { limit }));
-            return ok({ competition: r.match.name, scorers: res.data ?? [] });
+            const scorers = fmt.sortByRank((res.data ?? []).map(fmt.topScorer));
+            if (scorers.length === 0) {
+                return say(`No scorer list is published for ${r.match.name}.`);
+            }
+            return ok({ competition: r.match.name, scorers });
         } catch (error) { return explain(error); }
     });
 
@@ -343,8 +374,8 @@ export function registerTools(server, api, { tenant } = {}) {
     }, async ({ team, country, position, limit = 50 }) => {
         try {
             const r = await resolver.team(team, { country });
-            if (r.reason === "no_match") return notFound("team", team);
-            if (!r.match) return ambiguity("team", team, r.candidates);
+            if (r.reason === "no_match") return notFound("team", team, r);
+            if (!r.match) return ambiguity("team", team, r.candidates, r.total);
             const res = await call(() => api.teams.players(r.match.id, { limit, ...(position ? { type: position } : {}) }));
             return ok({ team: r.match.name, squad: (res.data ?? []).map(fmt.player) });
         } catch (error) { return explain(error); }
