@@ -109,3 +109,23 @@ test("accents and punctuation do not block a match", () => {
     assert.ok(scoreCandidate({ name: "Atlético Madrid" }, "Atletico Madrid") >= 100);
     assert.ok(scoreCandidate({ name: "Borussia M'gladbach" }, "Borussia Mgladbach") >= 100);
 });
+
+test("the shared cache cannot serve one tenant from another's entries", async () => {
+    // The multi-tenancy boundary, asserted at the unit level so it does not depend on a
+    // live key. No plan restricts leagues today, but that is a config row rather than a
+    // guarantee -- the partition must hold regardless of what that row says.
+    const { Resolver } = await import("../src/resolver.js");
+    const seen = [];
+    const api = {
+        leagues: { list: async ({ search }) => { seen.push(search); return { data: [{ id: "l1", name: "Bundesliga", countryName: "Germany" }] }; } }
+    };
+    const a = new Resolver(api, { tenant: "tenant-a" });
+    const b = new Resolver(api, { tenant: "tenant-b" });
+
+    await a.league("Bundesliga");
+    await a.league("Bundesliga");
+    assert.equal(seen.length, 1, "tenant A should hit its own cache on the second call");
+
+    await b.league("Bundesliga");
+    assert.equal(seen.length, 2, "tenant B must NOT be served from tenant A's entry");
+});

@@ -12,7 +12,22 @@ handling an id.
 You need a GOAL API key — create one free at
 [goal-api.com/dashboard](https://goal-api.com/dashboard).
 
-### Claude Desktop / Claude Code
+### Hosted (recommended — nothing to install)
+
+```json
+{
+  "mcpServers": {
+    "goal-api": {
+      "url": "https://mcp.goal-api.com/mcp",
+      "headers": { "Authorization": "Bearer gapi_your_key_here" }
+    }
+  }
+}
+```
+
+### Local (stdio)
+
+If you would rather run it yourself — air-gapped networks, or pinning a version:
 
 ```json
 {
@@ -26,7 +41,9 @@ You need a GOAL API key — create one free at
 }
 ```
 
-Any MCP client works — the server speaks stdio and needs no other configuration.
+Both speak the same tools. The hosted server runs the same code over Streamable HTTP,
+reading your key from the `Authorization` header on each request rather than from the
+environment.
 
 ## Tools
 
@@ -93,6 +110,21 @@ the server says so in words, with a link, rather than surfacing a raw `403`.
 { "limit": 10000, "remaining": 9836, "used": 164,
   "period": "DAILY", "resets_at": "2026-09-06T00:00:00.000Z" }
 ```
+
+## Running the hosted server yourself
+
+```bash
+PORT=8080 npm run start:http
+```
+
+`GET /health` is unauthenticated so a load balancer can use it. `POST /mcp` requires
+`Authorization: Bearer <key>`.
+
+It is **stateless and multi-tenant**: a server is built per request from the key on that
+request, so nothing derived from one customer's key can outlive their request. Name
+resolution is cached across requests and **partitioned by tenant** — league and team
+listings are identical for every customer today, but that is a config row rather than a
+guarantee, so the boundary is structural.
 
 ## Development
 

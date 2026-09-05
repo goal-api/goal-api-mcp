@@ -6,7 +6,8 @@
   "type": "module",
   "main": "./src/index.js",
   "bin": {
-    "goal-api-mcp": "./src/index.js"
+    "goal-api-mcp": "./src/index.js",
+    "goal-api-mcp-http": "./src/http-entry.js"
   },
   "files": [
     "src",
@@ -19,7 +20,8 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test test/*.test.mjs",
-    "test:live": "GOAL_MCP_LIVE=1 node --test test/*.test.mjs"
+    "test:live": "GOAL_MCP_LIVE=1 node --test test/*.test.mjs",
+    "start:http": "node src/http-entry.js"
   },
   "keywords": [
     "mcp",

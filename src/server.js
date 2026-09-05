@@ -11,7 +11,7 @@ export const SERVER_INFO = { name: "goal-api", version: "0.1.0" };
  * without spawning a process, and so a future HTTP transport reuses the same tool
  * registration rather than growing a second copy of it.
  */
-export function buildServer({ apiKey, baseUrl, api } = {}) {
+export function buildServer({ apiKey, baseUrl, api, tenant } = {}) {
     const client = api ?? createClient({ apiKey, baseUrl });
     const server = new McpServer(SERVER_INFO, {
         instructions:
@@ -23,6 +23,6 @@ export function buildServer({ apiKey, baseUrl, api } = {}) {
             + "reports an ambiguity, ask the user which one they meant rather than guessing.\n\n"
             + "Prefer get_match over fetching events, lineups and statistics separately."
     });
-    registerTools(server, client);
+    registerTools(server, client, { tenant });
     return server;
 }

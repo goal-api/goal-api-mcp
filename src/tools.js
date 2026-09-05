@@ -77,8 +77,8 @@ function notFound(kind, query) {
     );
 }
 
-export function registerTools(server, api) {
-    const resolver = new Resolver(api);
+export function registerTools(server, api, { tenant } = {}) {
+    const resolver = new Resolver(api, { tenant });
     const call = (fn) => withRetry(fn);
 
     // ---- Resolution -------------------------------------------------------------

@@ -63,7 +63,12 @@ maybe("caches so a repeated resolution costs no second request", async () => {
             });
         }
     });
-    const r = new Resolver(wrapped);
+    // An ISOLATED cache, and a unique tenant. The resolver's default cache is shared
+    // across the process so the hosted server does not start cold on every request --
+    // which made this test order-dependent: an earlier test had already resolved
+    // Bundesliga, so this one measured zero calls and failed asserting one. Testing a
+    // shared cache with a shared instance measures the suite, not the cache.
+    const r = new Resolver(wrapped, { ttlMs: 60_000, tenant: `test-${Date.now()}` });
     await r.league("Bundesliga", { country: "Germany" });
     await r.league("Bundesliga", { country: "Germany" });
     assert.equal(calls, 1, "second resolution should be served from cache");

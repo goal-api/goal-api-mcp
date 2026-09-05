@@ -136,7 +136,7 @@ export function countryOf(item) {
  * repeated "Premier League" costs one request per TTL, not one per question.
  */
 class TtlCache {
-    constructor(ttlMs = 10 * 60 * 1000, max = 500) {
+    constructor(ttlMs = 10 * 60 * 1000, max = 2000) {
         this.ttl = ttlMs;
         this.max = max;
         this.entries = new Map();
@@ -162,14 +162,32 @@ class TtlCache {
     }
 }
 
+/**
+ * Shared across every request in the hosted server, and PARTITIONED BY TENANT.
+ *
+ * Sharing matters: in the hosted deployment a server is built per request, so a
+ * per-instance cache would be cold every single time and every question would pay for
+ * its own resolution.
+ *
+ * Partitioning matters more. League and team listings are identical for every customer
+ * *today* -- no plan sets `allowedLeagues` or `allowedCountries`, both are empty on all
+ * four tiers. But that is a row in a config table, not a guarantee, and the day somebody
+ * restricts a plan a globally shared cache would serve one tenant's entitlements to
+ * another. A leak that arrives via a config change nobody connected to this file is the
+ * kind that goes unnoticed, so the boundary is structural: entries are namespaced by
+ * tenant and cannot cross.
+ */
+const sharedCache = new TtlCache();
+
 export class Resolver {
-    constructor(api, { ttlMs } = {}) {
+    constructor(api, { ttlMs, cache, tenant = "default" } = {}) {
         this.api = api;
-        this.cache = new TtlCache(ttlMs);
+        this.cache = cache ?? (ttlMs ? new TtlCache(ttlMs) : sharedCache);
+        this.tenant = tenant;
     }
 
     async _search(kind, query, extra = {}) {
-        const key = `${kind}:${normalise(query)}:${JSON.stringify(extra)}`;
+        const key = `${this.tenant}:${kind}:${normalise(query)}:${JSON.stringify(extra)}`;
         const cached = this.cache.get(key);
         if (cached) return cached;
 
