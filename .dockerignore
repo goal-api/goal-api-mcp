@@ -1,0 +1,9 @@
+node_modules
+test
+.github
+.git
+*.md
+!README.md
+.env
+.env.*
+.goalkey
