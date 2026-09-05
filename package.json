@@ -1,0 +1,47 @@
+{
+  "name": "@goalapi/mcp",
+  "version": "0.1.0",
+  "description": "Official MCP server for the GOAL API - gives AI assistants football fixtures, live scores, standings, stats, odds and predictions. Resolves competition and team names, so the model never has to guess an ID.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.js",
+  "bin": {
+    "goal-api-mcp": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.mjs",
+    "test:live": "GOAL_MCP_LIVE=1 node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "football",
+    "soccer",
+    "api",
+    "claude",
+    "llm",
+    "ai"
+  ],
+  "homepage": "https://goal-api.com/documentation",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goal-api/goal-api-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/goal-api/goal-api-mcp/issues"
+  },
+  "dependencies": {
+    "@goalapi/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.0.0"
+  }
+}

@@ -1,0 +1,102 @@
+# GOAL API — MCP Server
+
+Official [Model Context Protocol](https://modelcontextprotocol.io) server for the
+[GOAL API](https://goal-api.com). Gives an AI assistant football fixtures, live scores,
+league tables, squads, statistics, odds and predictions.
+
+Ask *"how did Arsenal do last week?"* and the assistant answers, without you ever
+handling an id.
+
+## Install
+
+You need a GOAL API key — create one free at
+[goal-api.com/dashboard](https://goal-api.com/dashboard).
+
+### Claude Desktop / Claude Code
+
+```json
+{
+  "mcpServers": {
+    "goal-api": {
+      "command": "npx",
+      "args": ["-y", "@goalapi/mcp"],
+      "env": { "GOAL_API_KEY": "gapi_your_key_here" }
+    }
+  }
+}
+```
+
+Any MCP client works — the server speaks stdio and needs no other configuration.
+
+## Tools
+
+| Tool | What it answers |
+|---|---|
+| `find_competition` | "Do you cover the Eredivisie?" — name → id, country, season |
+| `find_team` | "Which Arsenal?" — name → id, country, venue |
+| `get_fixtures` | Upcoming matches and past results, by team or competition |
+| `get_live_matches` | What is being played right now |
+| `get_match` | One match in full: score, goals, cards, lineups, statistics |
+| `get_standings` | A league table |
+| `get_coverage` | What the API carries, before you claim something is missing |
+
+Every tool is read-only. The GOAL API's data endpoints are `GET`-only, so there is
+nothing here that can change your account or your data.
+
+## You never need an id
+
+GOAL API ids are opaque (`cmr77dvhg0018rx06z11d3k9z`). No model can guess one, so every
+tool takes a **name** and resolves it.
+
+Names are not unique, and this server does not pretend otherwise. There are four clubs
+called **Arsenal FC** — England, Argentina, Belarus and more — and several countries have
+a **Premier League**. Asked for a bare `"Arsenal"`, the server replies:
+
+```
+"Arsenal" matches 6 teams and it is not clear which is meant:
+  - Arsenal FC (England)
+  - Arsenal FC (Argentina)
+  - Arsenal FC (Belarus)
+  ...
+
+Ask the user which one, or call this tool again with the "country" argument set.
+```
+
+It asks instead of guessing, because a confidently wrong answer about the wrong Arsenal
+is worse than a question. Pass `country` and it resolves immediately.
+
+Women's and reserve sides are ranked below the senior team, and reachable by naming them
+(`"Arsenal Women"`).
+
+## Rate limits
+
+Every tool call is one billed request against your plan. An assistant answering a single
+question typically makes two to four.
+
+The server retries `429`s with backoff, preferring the server's own `Retry-After`.
+Nothing else is retried — a `404` is an answer and a `403` is a plan boundary, and
+retrying either just spends quota to reach the same response.
+
+If your key's plan doesn't include a dataset (odds and predictions are paid features),
+the server says so in words, with a link, rather than surfacing a raw `403`.
+
+## Development
+
+```bash
+npm install
+npm test                       # unit tests, no API key needed
+GOAL_API_KEY=gapi_... npm run test:live   # also runs against production
+```
+
+`npm test` skips the live suite when no key is present, so CI and contributors run the
+same command.
+
+## Links
+
+- [Documentation](https://goal-api.com/documentation)
+- [JavaScript SDK](https://github.com/goal-api/goal-api-js) — this server wraps it
+- [Status](https://status.goal-api.com)
+
+## License
+
+MIT

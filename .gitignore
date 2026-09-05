@@ -1,0 +1,7 @@
+node_modules/
+*.log
+.env
+.env.*
+.goalkey
+*.pem
+.DS_Store

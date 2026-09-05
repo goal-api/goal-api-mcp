@@ -1,0 +1,160 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { PlanUpgradeRequiredError, AuthenticationError } from "@goalapi/sdk";
+import { buildServer } from "../src/server.js";
+
+/**
+ * The server driven through a real MCP client over an in-memory transport.
+ *
+ * A stub API keeps these tests free of a key and of the network, so they can assert the
+ * shape of what a model would actually receive -- which is the thing that matters and the
+ * thing unit-testing the resolver alone does not cover.
+ */
+function stubApi(overrides = {}) {
+    const leagues = [
+        { id: "l1", name: "Premier League", countryName: "England", popularity: 95, country: { name: "England" } },
+        { id: "l2", name: "Premier League", countryName: "Russia", popularity: 85, country: { name: "Russia" } },
+        { id: "l3", name: "Bundesliga", countryName: "Germany", popularity: 90, country: { name: "Germany" } }
+    ];
+    const teams = [
+        { id: "t1", name: "Arsenal FC", country: "England" },
+        { id: "t2", name: "Arsenal FC", country: "Argentina" }
+    ];
+    return {
+        leagues: {
+            list: async ({ search }) => ({ data: leagues.filter((l) => l.name.toLowerCase().includes(search.toLowerCase())) }),
+            fixtures: async () => ({ data: [] })
+        },
+        teams: {
+            list: async ({ search }) => ({ data: teams.filter((t) => t.name.toLowerCase().includes(search.toLowerCase())) }),
+            fixtures: async () => ({ data: [{
+                id: "f1", kickoffUtc: "2026-09-06T14:00:00.000Z", matchStatus: "FINISHED",
+                matchLive: "1", leagueName: "Premier League", countryName: "England",
+                homeTeamName: "Arsenal FC", awayTeamName: "Chelsea",
+                homeTeamScore: 2, awayTeamScore: 1, matchRound: "4",
+                teamHomeBadge: "https://x/a.png", leagueLogo: "https://x/l.png", apiId: "999"
+            }] })
+        },
+        standings: { get: async () => ({ data: [] }) },
+        fixtures: { live: async () => ({ data: [] }) },
+        status: { coverage: async () => ({ data: { leagues: 1019, teams: 16114 } }) },
+        ...overrides
+    };
+}
+
+async function connect(api) {
+    const server = buildServer({ api });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0.0.1" });
+    await Promise.all([server.connect(b), client.connect(a)]);
+    return client;
+}
+
+const textOf = (res) => res.content.map((c) => c.text).join("\n");
+
+test("advertises the tool surface with schemas", async () => {
+    const client = await connect(stubApi());
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    assert.deepEqual(names, [
+        "find_competition", "find_team", "get_coverage",
+        "get_fixtures", "get_live_matches", "get_match", "get_standings"
+    ]);
+    // Every tool must describe itself; a bare name gives the model nothing to choose on.
+    for (const t of tools) assert.ok(t.description?.length > 40, `${t.name} needs a real description`);
+    await client.close();
+});
+
+test("declares itself read-only, which this API genuinely is", async () => {
+    const client = await connect(stubApi());
+    const { tools } = await client.listTools();
+    for (const t of tools) {
+        assert.equal(t.annotations?.readOnlyHint, true, `${t.name} should be readOnly`);
+    }
+    await client.close();
+});
+
+test("find_team returns the club when the country disambiguates", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "find_team", arguments: { name: "Arsenal", country: "England" } });
+    const body = JSON.parse(textOf(res));
+    assert.equal(body.id, "t1");
+    assert.equal(body.country, "England");
+    await client.close();
+});
+
+test("find_team ASKS rather than guessing between two Arsenals", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "find_team", arguments: { name: "Arsenal" } });
+    const text = textOf(res);
+    assert.match(text, /not clear which is meant/);
+    assert.match(text, /England/);
+    assert.match(text, /Argentina/);
+    // Not an error -- an error would make the assistant report a broken API.
+    assert.notEqual(res.isError, true);
+    await client.close();
+});
+
+test("get_fixtures projects away the 43-field payload", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "get_fixtures", arguments: { team: "Arsenal", country: "England" } });
+    const body = JSON.parse(textOf(res));
+    const match = body.matches[0];
+    assert.equal(match.home, "Arsenal FC");
+    assert.equal(match.score, "2-1");
+    // The noise must be gone: badges, logos and provider ids are pure token cost.
+    for (const junk of ["teamHomeBadge", "leagueLogo", "apiId", "matchLive"]) {
+        assert.ok(!(junk in match), `${junk} should not reach the model`);
+    }
+    await client.close();
+});
+
+test("a FINISHED match is never reported live, even when matchLive says 1", async () => {
+    // The provider sets match_live=1 on finished matches. If that field reached the
+    // model it would confidently tell a user a Tuesday game is in play.
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "get_fixtures", arguments: { team: "Arsenal", country: "England" } });
+    const match = JSON.parse(textOf(res)).matches[0];
+    assert.equal(match.status, "FINISHED");
+    assert.equal(match.live, false);
+    await client.close();
+});
+
+test("a plan boundary reads as an upgrade path, not a broken API", async () => {
+    const api = stubApi({
+        status: { coverage: async () => { throw new PlanUpgradeRequiredError("odds not on plan"); } }
+    });
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_coverage", arguments: {} });
+    const text = textOf(res);
+    assert.match(text, /not included on this API key's plan/);
+    assert.match(text, /goal-api\.com\/pricing/);
+    await client.close();
+});
+
+test("a bad key names the env var the user has to fix", async () => {
+    const api = stubApi({
+        status: { coverage: async () => { throw new AuthenticationError("bad key"); } }
+    });
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_coverage", arguments: {} });
+    assert.match(textOf(res), /GOAL_API_KEY/);
+    await client.close();
+});
+
+test("an unknown name is a plain answer, not an error", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "find_competition", arguments: { name: "Quidditch League" } });
+    assert.match(textOf(res), /No competition matches/);
+    assert.notEqual(res.isError, true);
+    await client.close();
+});
+
+test("no matches in play returns a sentence, not an empty array", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "get_live_matches", arguments: {} });
+    assert.match(textOf(res), /No matches are in play/);
+    await client.close();
+});
