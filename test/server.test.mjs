@@ -37,6 +37,19 @@ function stubApi(overrides = {}) {
                 teamHomeBadge: "https://x/a.png", leagueLogo: "https://x/l.png", apiId: "999"
             }] })
         },
+        news: {
+            list: async () => ({ data: [{
+                id: "n1", title: "Arsenal edge past Chelsea",
+                content: "First paragraph with the substance.\n\nA second paragraph nobody needs in context.",
+                publishedAt: "2026-09-10T20:33:03.000Z", teamName: "Arsenal FC",
+                leagueName: "Premier League", matchId: "999", sources: ["bbc-sport-football"]
+            }] }),
+            get: async () => ({ data: {
+                id: "n1", title: "Arsenal edge past Chelsea",
+                content: "First paragraph with the substance.\n\nA second paragraph nobody needs in context.",
+                publishedAt: "2026-09-10T20:33:03.000Z"
+            } })
+        },
         standings: { get: async () => ({ data: [] }) },
         h2h: { get: async () => ({ data: {
             team1Name: "Arsenal FC", team2Name: "Manchester City",
@@ -76,8 +89,9 @@ test("advertises the tool surface with schemas", async () => {
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
         "find_competition", "find_player", "find_team", "get_coverage", "get_fixtures",
-        "get_head_to_head", "get_live_matches", "get_match", "get_odds",
-        "get_predictions", "get_quota", "get_squad", "get_standings", "get_top_scorers"
+        "get_head_to_head", "get_live_matches", "get_match", "get_news", "get_news_article",
+        "get_odds", "get_predictions", "get_quota", "get_squad", "get_standings",
+        "get_top_scorers"
     ]);
     // Every tool must describe itself; a bare name gives the model nothing to choose on.
     for (const t of tools) assert.ok(t.description?.length > 40, `${t.name} needs a real description`);
@@ -315,4 +329,46 @@ test("top scorers over-fetch so the list actually starts at rank 1", async () =>
     assert.ok(askedFor >= 50, `should over-fetch, asked for ${askedFor}`);
     assert.equal(body.scorers.length, 3, "but return only what was asked for");
     assert.deepEqual(body.scorers.map((s) => s.rank), [1, 2, 3], "and it must start at rank 1");
+});
+
+test("news tools are absent when the installed SDK does not have them", async () => {
+    // The MCP server depends on the PUBLISHED @goalapi/sdk, so there is a window
+    // between the endpoint shipping and the SDK release where api.news is undefined.
+    // A tool advertised in listTools that throws on first use is worse than one that
+    // has not appeared yet.
+    const api = stubApi();
+    delete api.news;
+
+    const client = await connect(api);
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name);
+
+    assert.ok(!names.includes("get_news"), "get_news must not be advertised");
+    assert.ok(!names.includes("get_news_article"), "get_news_article must not be advertised");
+    assert.ok(names.includes("get_fixtures"), "every other tool is unaffected");
+    await client.close();
+});
+
+test("get_news trims article bodies to a summary", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "get_news", arguments: {} });
+    const body = JSON.parse(textOf(res));
+
+    assert.equal(body.articles.length, 1);
+    const a = body.articles[0];
+    assert.equal(a.title, "Arsenal edge past Chelsea");
+    // The full body is 5k characters in real data; the list view must not carry it.
+    assert.equal(a.content, undefined, "content belongs to get_news_article, not the list");
+    assert.equal(a.summary, "First paragraph with the substance.");
+    assert.equal(a.team, "Arsenal FC");
+    await client.close();
+});
+
+test("get_news_article returns the full text", async () => {
+    const client = await connect(stubApi());
+    const res = await client.callTool({ name: "get_news_article", arguments: { article_id: "n1" } });
+    const body = JSON.parse(textOf(res));
+
+    assert.match(body.content, /second paragraph/);
+    await client.close();
 });

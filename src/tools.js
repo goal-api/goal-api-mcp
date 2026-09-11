@@ -426,6 +426,68 @@ export function registerTools(server, api, { tenant } = {}) {
         } catch (error) { return explain(error); }
     });
 
+    // ---- News -------------------------------------------------------------------
+    //
+    // Registered only when the installed @goalapi/sdk knows about news. The MCP server
+    // depends on the PUBLISHED SDK, so between this landing and the SDK release there
+    // is a window where `api.news` does not exist -- and a tool advertised in
+    // listTools that throws on first use is worse than one that is not there yet. It
+    // appears on its own once the dependency is bumped.
+    if (api.news) {
+        server.registerTool("get_news", {
+            title: "Get football news",
+            description:
+                "Recent news articles, newest first. Narrow by team, competition or match using "
+                + "an id from find_team, find_competition or get_fixtures — or call it with no "
+                + "arguments for the general feed. Coverage starts a few weeks back and articles "
+                + "are kept for 30 days, so this answers \"what is being said now\", not history. "
+                + "Bodies are trimmed to a summary; use the returned id with get_news_article for "
+                + "the full text.",
+            inputSchema: {
+                team_id: z.string().optional().describe("Team id, from find_team"),
+                league_id: z.string().optional().describe("Competition id, from find_competition"),
+                match_id: z.string().optional().describe("Match id, from get_fixtures"),
+                limit: z.number().int().min(1).max(50).optional().describe("How many articles (default 10)")
+            },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        }, async ({ team_id, league_id, match_id, limit }) => {
+            try {
+                const res = await call(() => api.news.list({
+                    teamId: team_id, leagueId: league_id, matchId: match_id, limit: limit ?? 10
+                }));
+                const rows = res.data ?? [];
+                if (rows.length === 0) {
+                    // An empty feed is a real answer here, not a failure: the filters are
+                    // narrow and the archive is short.
+                    return say(
+                        "No articles match that. News coverage goes back a few weeks only, and a "
+                        + "team or competition outside the carried fixtures may have none at all."
+                    );
+                }
+                return ok({ articles: rows.map(fmt.newsArticle) });
+            } catch (error) { return explain(error); }
+        });
+
+        server.registerTool("get_news_article", {
+            title: "Read one news article",
+            description:
+                "The full text of one article, by the id returned from get_news. Use it when the "
+                + "summary is not enough to answer the question.",
+            inputSchema: { article_id: z.string().describe("Article id, from get_news") },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        }, async ({ article_id }) => {
+            try {
+                const res = await call(() => api.news.get(article_id));
+                const a = res.data;
+                if (!a) return say("No article with that id. Ids from get_news expire with the 30-day retention.");
+                return ok({
+                    ...fmt.newsArticle(a),
+                    content: a.content
+                });
+            } catch (error) { return explain(error); }
+        });
+    }
+
     // ---- Meta -------------------------------------------------------------------
 
     server.registerTool("get_quota", {

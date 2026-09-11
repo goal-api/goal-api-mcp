@@ -214,6 +214,31 @@ export function topScorer(r) {
     };
 }
 
+/**
+ * One article, trimmed for a model's context.
+ *
+ * The body is the problem: articles run to 5,000 characters, and twenty of them is a
+ * context window spent on text the user did not ask to have read aloud. The summary is
+ * the first paragraph, which is where this source puts the substance, and `content` is
+ * dropped in the list view. get_news returns ids, so a follow-up can fetch the full
+ * article when it actually matters.
+ */
+export function newsArticle(n) {
+    if (!n) return null;
+    const body = typeof n.content === "string" ? n.content.trim() : "";
+    const firstPara = body.split(/\n\s*\n/)[0] ?? "";
+    return {
+        id: n.id,
+        title: n.title,
+        summary: firstPara.length > 400 ? `${firstPara.slice(0, 400)}\u2026` : firstPara,
+        published_at: n.publishedAt,
+        ...(n.teamName ? { team: n.teamName } : {}),
+        ...(n.leagueName ? { competition: n.leagueName } : {}),
+        ...(n.matchId ? { match_id: n.matchId } : {}),
+        ...(Array.isArray(n.sources) && n.sources.length ? { sources: n.sources } : {})
+    };
+}
+
 export function sortByRank(rows) {
     return [...rows].sort((a, b) => {
         const ar = a?.rank, br = b?.rank;
