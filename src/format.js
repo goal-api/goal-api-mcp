@@ -2,7 +2,7 @@
  * Projections from API payloads to what a model actually needs.
  *
  * TOKENS ARE THE BUDGET HERE. A fixture comes back with 43 fields -- badge URLs, league
- * logos, provider apiIds, created/updated timestamps, half-time and extra-time and
+ * logos, numeric apiIds, created/updated timestamps, half-time and extra-time and
  * penalty scores, plus fully nested `league`, `homeTeam` and `awayTeam` objects. Handing
  * that to a model costs roughly 600 tokens per match, so a 50-match list is 30k tokens
  * of context spent before the question is even considered. Projected, a fixture is about
@@ -15,7 +15,7 @@
 /**
  * NEVER expose `matchLive`.
  *
- * The upstream provider sets `match_live=1` on matches that have already finished. This
+ * The API's `match_live` flag stays `1` on matches that have already finished. This
  * codebase learned that the hard way and its own comments say so: only `matchStatus` is
  * trustworthy. A model handed both fields will reconcile them by guessing, and a
  * confident "this match is live now" about a game that ended on Tuesday is exactly the
@@ -112,7 +112,7 @@ export function standingRow(r) {
     return {
         position: num(r.overallLeaguePosition),
         team: r.teamName ?? r.team?.name,
-        // `overallLeaguePlayed` -- our API corrects the upstream provider's long-standing
+        // `overallLeaguePlayed` -- our API corrects a long-standing
         // "Payed" misspelling, so the obvious guess reads undefined and the column
         // vanishes from the table without any error being raised.
         played: num(r.overallLeaguePlayed),
@@ -143,13 +143,13 @@ export function event(e) {
 /**
  * A head-to-head match, which is NOT the same shape as a fixture.
  *
- * `/h2h` returns the upstream provider's own JSON rather than our normalised rows:
+ * `/h2h` returns raw snake_case JSON rather than our normalised rows:
  * snake_case keys (`match_hometeam_score`), scores as strings, and badge URLs pointing
  * at `apiv3.apifootball.com` rather than our media host. Running `fixture()` over it
  * yields an object of undefineds -- silently, since every field simply misses.
  *
  * `match_live` is present here too, and is ignored here too, for the same reason: the
- * provider sets it on finished matches.
+ * flag stays set on finished matches.
  */
 export function h2hMatch(m) {
     if (!m) return null;
@@ -213,7 +213,7 @@ export function player(p) {
  *
  * Fourteen fields arrive, of which four matter. The rest are internal keys
  * (`playerKey`, `teamKey`, `leagueId`) and row timestamps -- pure token cost, and
- * `playerKey` is a provider identifier that means nothing through our API.
+ * `playerKey` is an upstream identifier that means nothing through our API.
  *
  * `goals` and `assists` are STRINGS, as in the standings rows: a model sorting or summing
  * them as text gets 9 above 10. Coerced here.

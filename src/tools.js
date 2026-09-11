@@ -412,8 +412,8 @@ export function registerTools(server, api, { tenant } = {}) {
         title: "Get match predictions",
         description:
             "Model predictions for a match, by match id from get_fixtures. A paid feature of "
-            + "the GOAL API. Coverage is uneven by design — the upstream provider has "
-            + "predictions for some competitions and none for others, so an empty result is a "
+            + "the GOAL API. Coverage is uneven by design — predictions exist for some "
+            + "competitions and none for others, so an empty result is a "
             + "real answer rather than a failure.",
         inputSchema: { match_id: z.string().describe("Match id, from get_fixtures") },
         annotations: { readOnlyHint: true, openWorldHint: true }
