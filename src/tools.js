@@ -200,7 +200,9 @@ export function registerTools(server, api, { tenant } = {}) {
         title: "Get matches in play",
         description:
             "Matches currently being played, optionally limited to one competition. Liveness "
-            + "comes from match status, which is the only trustworthy signal for it.",
+            + "comes from match status, which is the only trustworthy signal for it. Each match "
+            + "carries a `clock` (elapsed minute, stoppage, period such as FIRST_HALF or "
+            + "HALF_TIME, and when it was last refreshed) when one is available.",
         inputSchema: {
             competition: z.string().optional().describe("Competition name to filter by"),
             country: z.string().optional().describe("Country, to disambiguate the competition")

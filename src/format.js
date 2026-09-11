@@ -36,6 +36,26 @@ function score(fixture) {
     return `${h}-${a}`;
 }
 
+/**
+ * The clock, only when there is one.
+ *
+ * Present on every fixture the API has updated since 2026-09-11; null on older rows. Kept
+ * out of the object entirely when absent, so an assistant reading a scheduled match sees
+ * no clock rather than a clock full of nulls it might describe as "0th minute".
+ */
+function clock(f) {
+    if (!f || (f.matchPeriod === null || f.matchPeriod === undefined)) return {};
+    return {
+        clock: {
+            minute: f.matchMinute ?? null,
+            elapsed: f.matchElapsed ?? null,
+            extra: f.matchExtra ?? null,
+            period: f.matchPeriod,
+            updatedAt: f.clockUpdatedAt ?? null
+        }
+    };
+}
+
 export function fixture(f) {
     if (!f) return null;
     return {
@@ -43,6 +63,7 @@ export function fixture(f) {
         kickoff: f.kickoffUtc ?? `${f.matchDate}T${f.matchTime ?? "00:00"}Z`,
         status: f.matchStatus,
         live: isLive(f),
+        ...clock(f),
         competition: f.leagueName,
         country: f.countryName,
         home: f.homeTeamName,
