@@ -1,8 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createClient } from "./client.js";
 import { registerTools } from "./tools.js";
+import { readFileSync } from "node:fs";
 
-export const SERVER_INFO = { name: "goal-api", version: "0.1.0" };
+// Read from package.json so the version a client sees is the version installed.
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+export const SERVER_INFO = { name: "goal-api", version };
 
 /**
  * Build the server.
