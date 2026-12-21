@@ -104,6 +104,15 @@ function notFound(kind, query, { total = 0, truncated = false } = {}) {
     );
 }
 
+export const DEFAULT_WINDOW_DAYS = 14;
+
+/** Today minus and plus DEFAULT_WINDOW_DAYS, as YYYY-MM-DD in UTC. */
+export function defaultWindow(now = new Date()) {
+    const day = 24 * 60 * 60 * 1000;
+    const ymd = (t) => new Date(t).toISOString().slice(0, 10);
+    return { from: ymd(now.getTime() - DEFAULT_WINDOW_DAYS * day), to: ymd(now.getTime() + DEFAULT_WINDOW_DAYS * day) };
+}
+
 export function registerTools(server, api, { tenant } = {}) {
     const resolver = new Resolver(api, { tenant });
     const call = (fn) => withRetry(fn);
@@ -160,7 +169,9 @@ export function registerTools(server, api, { tenant } = {}) {
             "Matches for a team or a competition, over a date range. Covers both upcoming "
             + "fixtures and finished results — a finished match carries its score. Give either "
             + "`team` or `competition` (or neither, for everything on a date range). Dates are "
-            + "YYYY-MM-DD.",
+            + "YYYY-MM-DD. With no dates, the window is the last 14 days and the next 14, so "
+            + "\"last week\" and \"next match\" questions work without them; pass `from` / `to` "
+            + "for anything further away.",
         inputSchema: {
             team: z.string().optional().describe("Team name"),
             competition: z.string().optional().describe("Competition name"),
@@ -173,14 +184,22 @@ export function registerTools(server, api, { tenant } = {}) {
         annotations: { readOnlyHint: true, openWorldHint: true }
     }, async ({ team, competition, country, from, to, status, limit = 20 }) => {
         try {
-            const params = { limit, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(status ? { status } : {}) };
+            // Without a window the API returns the season's LAST matches, so "how did
+            // Arsenal do last week?" got May fixtures. Default to around today instead.
+            const window = (from || to) ? { from, to } : defaultWindow();
+            const params = {
+                limit,
+                ...(window.from ? { from: window.from } : {}),
+                ...(window.to ? { to: window.to } : {}),
+                ...(status ? { status } : {})
+            };
 
             if (team) {
                 const r = await resolver.team(team, { country });
                 if (r.reason === "no_match") return notFound("team", team, r);
                 if (!r.match) return ambiguity("team", team, r.candidates, r.total);
                 const res = await call(() => api.teams.fixtures(r.match.id, params));
-                return ok({ team: r.match.name, matches: (res.data ?? []).map(fmt.fixture) });
+                return ok({ team: r.match.name, from: window.from, to: window.to, matches: (res.data ?? []).map(fmt.fixture) });
             }
 
             if (competition) {
@@ -188,11 +207,11 @@ export function registerTools(server, api, { tenant } = {}) {
                 if (r.reason === "no_match") return notFound("competition", competition, r);
                 if (!r.match) return ambiguity("competition", competition, r.candidates, r.total);
                 const res = await call(() => api.leagues.fixtures(r.match.id, params));
-                return ok({ competition: r.match.name, matches: (res.data ?? []).map(fmt.fixture) });
+                return ok({ competition: r.match.name, from: window.from, to: window.to, matches: (res.data ?? []).map(fmt.fixture) });
             }
 
             const res = await call(() => api.fixtures.list(params));
-            return ok({ matches: (res.data ?? []).map(fmt.fixture) });
+            return ok({ from: window.from, to: window.to, matches: (res.data ?? []).map(fmt.fixture) });
         } catch (error) { return explain(error); }
     });
 

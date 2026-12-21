@@ -142,6 +142,33 @@ test("get_fixtures projects away the 43-field payload", async () => {
     await client.close();
 });
 
+test("get_fixtures with no dates asks for the weeks around today, not the season's end", async () => {
+    let seen = null;
+    const api = stubApi();
+    const original = api.teams.fixtures;
+    api.teams.fixtures = async (id, params) => { seen = params; return original(id, params); };
+    const client = await connect(api);
+    const res = await client.callTool({ name: "get_fixtures", arguments: { team: "Arsenal", country: "England" } });
+    const body = JSON.parse(textOf(res));
+    const day = 24 * 60 * 60 * 1000;
+    const ymd = (t) => new Date(t).toISOString().slice(0, 10);
+    assert.equal(seen.from, ymd(Date.now() - 14 * day));
+    assert.equal(seen.to, ymd(Date.now() + 14 * day));
+    assert.equal(body.from, seen.from);
+    await client.close();
+});
+
+test("get_fixtures keeps the caller's dates when given", async () => {
+    let seen = null;
+    const api = stubApi();
+    api.teams.fixtures = async (id, params) => { seen = params; return { data: [] }; };
+    const client = await connect(api);
+    await client.callTool({ name: "get_fixtures", arguments: { team: "Arsenal", country: "England", from: "2026-01-01" } });
+    assert.equal(seen.from, "2026-01-01");
+    assert.equal(seen.to, undefined);
+    await client.close();
+});
+
 test("a FINISHED match is never reported live, even when matchLive says 1", async () => {
     // The provider sets match_live=1 on finished matches. If that field reached the
     // model it would confidently tell a user a Tuesday game is in play.
