@@ -5,10 +5,10 @@
   "license": "MIT",
   "mcpName": "com.goal-api/goal-api",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "src/index.js",
   "bin": {
-    "goal-api-mcp": "./src/index.js",
-    "goal-api-mcp-http": "./src/http-entry.js"
+    "goal-api-mcp": "src/index.js",
+    "goal-api-mcp-http": "src/http-entry.js"
   },
   "files": [
     "src",
