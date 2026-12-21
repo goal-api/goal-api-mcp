@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "com.goal-api/goal-api",
+  "description": "Football (soccer) fixtures, live scores, standings, line-ups, statistics, odds and predictions. Takes competitions and teams by name.",
+  "version": "0.1.0",
+  "websiteUrl": "https://goal-api.com/documentation",
+  "repository": {
+    "url": "https://github.com/goal-api/goal-api-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.goal-api.com/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer followed by your GOAL API key, from https://goal-api.com/dashboard",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@goalapi/mcp",
+      "version": "0.1.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "GOAL_API_KEY",
+          "description": "Your GOAL API key, from https://goal-api.com/dashboard",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Official MCP server for the GOAL API - gives AI assistants football fixtures, live scores, standings, stats, odds and predictions. Resolves competition and team names, so the model never has to guess an ID.",
   "license": "MIT",
+  "mcpName": "com.goal-api/goal-api",
   "type": "module",
   "main": "./src/index.js",
   "bin": {
