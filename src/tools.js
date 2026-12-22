@@ -460,8 +460,8 @@ export function registerTools(server, api, { tenant } = {}) {
             description:
                 "Recent news articles, newest first. Narrow by team, competition or match using "
                 + "an id from find_team, find_competition or get_fixtures — or call it with no "
-                + "arguments for the general feed. Coverage starts a few weeks back and articles "
-                + "are kept for 30 days, so this answers \"what is being said now\", not history. "
+                + "arguments for the general feed. The archive starts on 24 July 2026 "
+                + "and articles do not expire. "
                 + "Bodies are trimmed to a summary; use the returned id with get_news_article for "
                 + "the full text.",
             inputSchema: {
@@ -479,9 +479,9 @@ export function registerTools(server, api, { tenant } = {}) {
                 const rows = res.data ?? [];
                 if (rows.length === 0) {
                     // An empty feed is a real answer here, not a failure: the filters are
-                    // narrow and the archive is short.
+                    // narrow and the archive has a start date.
                     return say(
-                        "No articles match that. News coverage goes back a few weeks only, and a "
+                        "No articles match that. The news archive starts on 24 July 2026, and a "
                         + "team or competition outside the carried fixtures may have none at all."
                     );
                 }
@@ -500,7 +500,7 @@ export function registerTools(server, api, { tenant } = {}) {
             try {
                 const res = await call(() => api.news.get(article_id));
                 const a = res.data;
-                if (!a) return say("No article with that id. Ids from get_news expire with the 30-day retention.");
+                if (!a) return say("No article with that id. Use an id returned by get_news.");
                 return ok({
                     ...fmt.newsArticle(a),
                     content: a.content
